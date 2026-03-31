@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PMRv - Dashboard de Rodovias SC</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <!-- Leaflet Marker Cluster CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.4.1/dist/MarkerCluster.Default.css" />
+    
+    <style>
+        :root {
+            --pmrv-blue: #1a2a40;
+            --pmrv-yellow: #f1c40f;
+            --pmrv-dark: #0f172a;
+            --pmrv-light: #f8fafc;
+            --sidebar-width: 320px;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: var(--pmrv-dark);
+            color: var(--pmrv-light);
+            overflow: hidden;
+        }
+
+        #app-container {
+            display: flex;
+            height: 100vh;
+            width: 100vw;
+        }
+
+        #sidebar {
+            width: var(--sidebar-width);
+            background-color: var(--pmrv-blue);
+            padding: 20px;
+            box-shadow: 2px 0 10px rgba(0,0,0,0.5);
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        .header {
+            border-bottom: 2px solid var(--pmrv-yellow);
+            padding-bottom: 10px;
+            margin-bottom: 10px;
+        }
+
+        .header h1 {
+            font-size: 1.2rem;
+            margin: 0;
+            color: var(--pmrv-yellow);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .header p {
+            font-size: 0.8rem;
+            margin: 5px 0 0 0;
+            opacity: 0.8;
+        }
+
+        #map {
+            flex-grow: 1;
+            height: 100%;
+        }
+
+        .filter-group {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        label {
+            font-size: 0.9rem;
+            font-weight: bold;
+        }
+
+        select, input {
+            padding: 10px;
+            border-radius: 4px;
+            border: 1px solid #334155;
+            background-color: #1e293b;
+            color: white;
+            font-size: 0.9rem;
+            width: 100%;
+        }
+
+        .stats {
+            margin-top: auto;
+            background: rgba(0,0,0,0.3);
+            padding: 15px;
+            border-radius: 8px;
+            font-size: 0.85rem;
+        }
+
+        .stats-item {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 5px;
+        }
+
+        /* Marker Cluster Custom Style */
+        .marker-cluster-small { background-color: rgba(241, 196, 15, 0.6); }
+        .marker-cluster-small div { background-color: rgba(241, 196, 15, 0.8); color: black; }
+        .marker-cluster-medium { background-color: rgba(241, 196, 15, 0.7); }
+        .marker-cluster-medium div { background-color: rgba(241, 196, 15, 0.9); color: black; }
+        .marker-cluster-large { background-color: rgba(241, 196, 15, 0.8); }
+        .marker-cluster-large div { background-color: rgba(241, 196, 15, 1); color: black; }
+
+        .loading-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(15, 23, 42, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 9999;
+        }
+
+        .spinner {
+            width: 50px;
+            height: 50px;
+            border: 5px solid rgba(241, 196, 15, 0.3);
+            border-top: 5px solid var(--pmrv-yellow);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <div id="loading" class="loading-overlay">
+        <div class="spinner"></div>
+        <p style="margin-top: 20px;">Carregando dados das rodovias...</p>
+    </div>
+
+    <div id="app-container">
+        <div id="sidebar">
+            <div class="header">
+                <h1>GeoCode Master (PMRv)</h1>
+                <p>Mapeamento de Rodovias SC</p>
+            </div>
+
+            <div class="filter-group">
+                <label for="rodovia-select">Selecionar Rodovia:</label>
+                <select id="rodovia-select">
+                    <option value="all">Todas as Rodovias</option>
+                </select>
+            </div>
+
+            <div class="filter-group">
+                <label for="km-search">Buscar KM (aprox.):</label>
+                <input type="number" id="km-search" placeholder="Ex: 12.5" step="0.25">
+            </div>
+
+            <div class="stats">
+                <div class="stats-item">
+                    <span>Total de Pontos:</span>
+                    <span id="stat-points">0</span>
+                </div>
+                <div class="stats-item">
+                    <span>Rodovias Identificadas:</span>
+                    <span id="stat-roads">0</span>
+                </div>
+                <p style="font-size: 0.7rem; opacity: 0.6; margin-top: 10px;">
+                    Dados atualizados a cada 250m baseados no Shapefile 04.24.
+                </p>
+            </div>
+        </div>
+
+        <div id="map"></div>
+    </div>
+
+    <!-- Scripts -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet.markercluster@1.4.1/dist/leaflet.markercluster.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+
+    <script>
+        const CSV_FILE = 'rodovias_sc_pontos_250m.csv';
+        let map, markers, allData = [];
+        const rodoviaSelect = document.getElementById('rodovia-select');
+        const loadingOverlay = document.getElementById('loading');
+
+        // Inicializar Mapa
+        function initMap() {
+            map = L.map('map').setView([-27.595, -48.548], 8); // Foco em SC
+
+            const osm = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors'
+            }).addTo(map);
+
+            const satellite = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+                attribution: 'Tiles &copy; Esri &mdash; Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EBP, and the GIS User Community'
+            });
+
+            L.control.layers({
+                "Mapa (OSM)": osm,
+                "Satélite (Esri)": satellite
+            }).addTo(map);
+
+            markers = L.markerClusterGroup({
+                chunkedLoading: true,
+                spiderfyOnMaxZoom: true,
+                showCoverageOnHover: false
+            });
+            map.addLayer(markers);
+        }
+
+        // Carregar e Processar Dados
+        function loadData() {
+            Papa.parse(CSV_FILE, {
+                download: true,
+                header: true,
+                delimiter: ';',
+                dynamicTyping: true,
+                complete: function(results) {
+                    allData = results.data.filter(d => d.LATITUDE && d.LONGITUDE);
+                    processData();
+                    loadingOverlay.style.display = 'none';
+                },
+                error: function(err) {
+                    console.error("Erro ao carregar CSV:", err);
+                    alert("Erro ao carregar dados. Verifique o arquivo CSV.");
+                }
+            });
+        }
+
+        function processData() {
+            const rodovias = new Set();
+            
+            allData.forEach(row => {
+                if (row.RODOVIA) rodovias.add(row.RODOVIA);
+            });
+
+            // Popular Select
+            const sortedRodovias = Array.from(rodovias).sort();
+            sortedRodovias.forEach(rod => {
+                const opt = document.createElement('option');
+                opt.value = rod;
+                opt.textContent = rod;
+                rodoviaSelect.appendChild(opt);
+            });
+
+            document.getElementById('stat-points').textContent = allData.length.toLocaleString();
+            document.getElementById('stat-roads').textContent = rodovias.size;
+
+            updateMarkers('all');
+        }
+
+        function updateMarkers(filterRodovia) {
+            markers.clearLayers();
+            const newMarkers = [];
+
+            allData.forEach(row => {
+                if (filterRodovia === 'all' || row.RODOVIA === filterRodovia) {
+                    const marker = L.circleMarker([row.LATITUDE, row.LONGITUDE], {
+                        radius: 6,
+                        fillColor: "#f1c40f",
+                        color: "#000",
+                        weight: 1,
+                        opacity: 1,
+                        fillOpacity: 0.8
+                    });
+
+                    marker.bindPopup(`
+                        <div style="color: black; font-family: sans-serif;">
+                            <strong>${row.RODOVIA}</strong><br>
+                            <b>KM:</b> ${row.KM.toFixed(3)}<br>
+                            <hr>
+                            <small>Lat: ${row.LATITUDE.toFixed(6)}</small><br>
+                            <small>Long: ${row.LONGITUDE.toFixed(6)}</small>
+                        </div>
+                    `);
+                    
+                    newMarkers.push(marker);
+                }
+            });
+
+            markers.addLayers(newMarkers);
+            
+            if (filterRodovia !== 'all' && newMarkers.length > 0) {
+                const group = new L.featureGroup(newMarkers);
+                map.fitBounds(group.getBounds());
+            }
+        }
+
+        // Eventos
+        rodoviaSelect.addEventListener('change', (e) => {
+            updateMarkers(e.target.value);
+        });
+
+        document.getElementById('km-search').addEventListener('input', (e) => {
+            const km = parseFloat(e.target.value);
+            const selectedRod = rodoviaSelect.value;
+            
+            if (!isNaN(km)) {
+                // Encontrar o ponto mais próximo do KM digitado na rodovia selecionada
+                let closest = null;
+                let minDiff = Infinity;
+
+                allData.forEach(row => {
+                    if (selectedRod === 'all' || row.RODOVIA === selectedRod) {
+                        const diff = Math.abs(row.KM - km);
+                        if (diff < minDiff) {
+                            minDiff = diff;
+                            closest = row;
+                        }
+                    }
+                });
+
+                if (closest && minDiff < 1) { // Só foca se estiver a menos de 1km de diferença
+                    map.setView([closest.LATITUDE, closest.LONGITUDE], 15);
+                }
+            }
+        });
+
+        // Inicialização
+        window.onload = () => {
+            initMap();
+            loadData();
+        };
+    </script>
+</body>
+</html>
